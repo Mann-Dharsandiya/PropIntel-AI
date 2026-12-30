@@ -1,64 +1,66 @@
- import nodemailer from "nodemailer";
+ 
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
-let transporter: nodemailer.Transporter | null = null;
-
-/**
- * Creates Ethereal transporter once.
- */
-async function getTransporter() {
-  if (transporter) {
-    return transporter;
-  }
-
-  console.log("Creating Ethereal Account...");
-
-  const testAccount = await nodemailer.createTestAccount();
-
-  console.log("========================================");
-  console.log("ETHEREAL ACCOUNT");
-  console.log(testAccount);
-  console.log("========================================");
-
-  transporter = nodemailer.createTransport({
-    host: testAccount.smtp.host,
-    port: testAccount.smtp.port,
-    secure: testAccount.smtp.secure,
-    auth: {
-      user: testAccount.user,
-      pass: testAccount.pass,
-    },
-  });
-
-  return transporter;
+interface BrevoResponse {
+  messageId?: string;
+  code?: string;
+  message?: string;
 }
 
 /**
- * Common Mail Sender
+ * Sends transactional emails using Brevo HTTPS API.
  */
 async function sendMail(
   to: string,
   subject: string,
   html: string,
 ) {
-  const mailer = await getTransporter();
+  const apiKey = process.env.BREVO_API_KEY;
+  const senderEmail = process.env.BREVO_SENDER_EMAIL;
 
-  const info = await mailer.sendMail({
-    from: '"PropIntel-AI" <no-reply@propintel.ai>',
-    to,
-    subject,
-    html,
+  if (!apiKey) {
+    throw new Error("BREVO_API_KEY is not configured.");
+  }
+
+  if (!senderEmail) {
+    throw new Error("BREVO_SENDER_EMAIL is not configured.");
+  }
+
+  const response = await fetch(BREVO_API_URL, {
+    method: "POST",
+    headers: {
+      "accept": "application/json",
+      "api-key": apiKey,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      sender: {
+        name: "PropIntel AI",
+        email: senderEmail,
+      },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+    }),
   });
 
-  console.log("========================================");
-  console.log("MESSAGE ID:");
-  console.log(info.messageId);
+  const result = (await response.json()) as BrevoResponse;
 
-  console.log("PREVIEW URL:");
-  console.log(nodemailer.getTestMessageUrl(info));
+  if (!response.ok) {
+    console.error("Brevo email error:", {
+      status: response.status,
+      code: result.code,
+      message: result.message,
+    });
 
-  console.log("========================================");
+    throw new Error(
+      result.message || "Failed to send email through Brevo."
+    );
+  }
 
-  return info;
+  console.log("Brevo email sent successfully:", result.messageId);
+
+  return result;
 }
 
 /**
@@ -69,54 +71,29 @@ export async function sendPasswordResetEmail(
   name: string,
   resetUrl: string,
 ) {
-  try {
-    await sendMail(
-      email,
-      "Reset Your Password",
-      `
-      <div style="font-family:Arial;padding:20px">
+  const safeName = escapeHtml(name);
 
-        <h2>Hello ${name},</h2>
-
-        <p>
-          We received a request to reset your password.
-        </p>
-
-        <p>
-          Click the button below to reset it.
-        </p>
-
-        <a
-          href="${resetUrl}"
-          style="
-            display:inline-block;
-            padding:12px 20px;
-            background:#2563eb;
-            color:white;
-            text-decoration:none;
-            border-radius:6px;
-          "
-        >
+  await sendMail(
+    email,
+    "Reset Your Password",
+    `
+      <div style="font-family:Arial,sans-serif;padding:20px">
+        <h2>Hello ${safeName},</h2>
+        <p>We received a request to reset your password.</p>
+        <p>Click below to reset it.</p>
+        <a href="${resetUrl}"
+           style="display:inline-block;padding:12px 20px;
+           background:#2563eb;color:white;text-decoration:none;
+           border-radius:6px">
           Reset Password
         </a>
-
         <p style="margin-top:25px">
           This link expires in 15 minutes.
         </p>
-
-        <p>
-          If you didn't request this,
-          you can safely ignore this email.
-        </p>
-
+        <p>If you didn't request this, you can ignore this email.</p>
       </div>
-      `,
-    );
-  } catch (err) {
-    console.error("PASSWORD RESET EMAIL ERROR");
-    console.error(err);
-    throw err;
-  }
+    `,
+  );
 }
 
 /**
@@ -127,54 +104,44 @@ export async function sendVerificationEmail(
   name: string,
   verificationUrl: string,
 ) {
-  try {
-    await sendMail(
-      email,
-      "Verify Your Email",
-      `
-      <div style="font-family:Arial;padding:20px">
+  const safeName = escapeHtml(name);
 
-        <h2>Welcome to PropIntel-AI, ${name}!</h2>
-
-        <p>
-          Thank you for creating your account.
-        </p>
-
-        <p>
-          Please verify your email address before
-          accessing all features.
-        </p>
-
-        <a
-          href="${verificationUrl}"
-          style="
-            display:inline-block;
-            padding:12px 20px;
-            background:#16a34a;
-            color:white;
-            text-decoration:none;
-            border-radius:6px;
-          "
-        >
+  await sendMail(
+    email,
+    "Verify Your Email",
+    `
+      <div style="font-family:Arial,sans-serif;padding:20px">
+        <h2>Welcome to PropIntel AI, ${safeName}!</h2>
+        <p>Thank you for creating your account.</p>
+        <p>Please verify your email address to access all features.</p>
+        <a href="${verificationUrl}"
+           style="display:inline-block;padding:12px 20px;
+           background:#16a34a;color:white;text-decoration:none;
+           border-radius:6px">
           Verify Email
         </a>
-
         <p style="margin-top:25px">
-          This verification link expires in
-          <strong>24 hours</strong>.
+          This verification link expires in 24 hours.
         </p>
-
-        <p>
-          If you didn't create this account,
-          simply ignore this email.
-        </p>
-
+        <p>If you didn't create this account, simply ignore this email.</p>
       </div>
-      `,
-    );
-  } catch (err) {
-    console.error("EMAIL VERIFICATION ERROR");
-    console.error(err);
-    throw err;
-  }
+    `,
+  );
+}
+
+/**
+ * Escape user-provided text before inserting it into HTML.
+ */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+
+    return entities[character];
+  });
 }
